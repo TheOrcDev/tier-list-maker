@@ -1,9 +1,12 @@
 import type { Ref } from "react";
 
+import { TierLabelText } from "@/components/tier-label";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   COLORS,
+  EXPORT_LABEL_WIDTH_PX,
+  tierLabelBoxStyle,
   type TierListState,
 } from "@/lib/tier-list";
 
@@ -78,33 +81,14 @@ export function ExportCanvas({
             <div
               key={tier.id}
               style={{
-                flex: 1,
-                minHeight: 0,
+                flex: "1 1 auto",
+                minHeight: EXPORT_LABEL_WIDTH_PX,
                 display: "flex",
                 background: COLORS.rowBody,
               }}
             >
-              <div
-                style={{
-                  aspectRatio: "1 / 1",
-                  height: "100%",
-                  flex: "0 0 auto",
-                  background: tier.color,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: COLORS.labelText,
-                  fontWeight: 800,
-                  fontSize: tier.label.length > 2 ? 28 : tier.label.length > 1 ? 40 : 56,
-                  letterSpacing: "-0.03em",
-                  lineHeight: 1,
-                  padding: 8,
-                  boxSizing: "border-box",
-                  textAlign: "center",
-                  overflow: "hidden",
-                }}
-              >
-                {tier.label}
+              <div style={tierLabelBoxStyle(tier.label, tier.color, EXPORT_LABEL_WIDTH_PX)}>
+                <TierLabelText label={tier.label} />
               </div>
               <div
                 style={{

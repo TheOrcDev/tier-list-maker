@@ -6,7 +6,8 @@ A small Next.js app for ranking items into S–D (or custom) tiers and exporting
 
 - Click the title to rename it
 - Add, rename (double-click or pencil), and delete items
-- Drag items between tiers and reorder them (`@dnd-kit`), with a **Move to** menu fallback
+- Drag items between tiers, into the unranked pool, and reorder them (`@dnd-kit` mouse + touch sensors), with a **Move to** menu fallback
+- Drag a tier row by its handle to reorder tiers
 - Download a 1600×1000 PNG that matches the on-screen list
 - Edit the watermark (default `@orcdev`), tier labels, and colors
 - Add or remove tiers, and reset to the seeded example list
