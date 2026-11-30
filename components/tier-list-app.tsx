@@ -39,6 +39,7 @@ import {
 } from "react";
 
 import { ExportCanvas } from "@/components/export-canvas";
+import { SiteFooter } from "@/components/site-footer";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -344,7 +345,7 @@ export function TierListApp() {
         </label>
       </header>
 
-      <main className="mx-auto w-full max-w-[1100px] flex-1 px-4 pt-4 pb-16">
+      <main className="mx-auto w-full max-w-[1100px] flex-1 px-4 pt-4 pb-12">
         <EditableTitle value={state.title} onChange={updateTitle} />
 
         <DndContext
@@ -384,10 +385,14 @@ export function TierListApp() {
         </DndContext>
       </main>
 
+      <SiteFooter />
       <ExportCanvas ref={exportRef} state={state} />
     </div>
   );
 }
+
+const titleClassName =
+  "mb-6 block h-[1.15em] w-full appearance-none border-0 bg-transparent p-0 text-center text-5xl font-extrabold leading-none tracking-tight text-white shadow-none outline-none ring-0 focus-visible:border-0 focus-visible:ring-0 md:text-6xl";
 
 function EditableTitle({
   value,
@@ -396,45 +401,43 @@ function EditableTitle({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
-
-  const beginEdit = () => {
-    setDraft(value);
-    setEditing(true);
-  };
-
-  const commit = () => {
-    onChange(draft.trim() || "Untitled");
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <input
-        autoFocus
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") commit();
-          if (event.key === "Escape") setEditing(false);
-        }}
-        aria-label="Tier list title"
-        className="mb-6 w-full bg-transparent text-center text-5xl font-extrabold tracking-tight text-white outline-none md:text-6xl"
-      />
-    );
-  }
+  const [focused, setFocused] = useState(false);
+  const skipCommit = useRef(false);
+  const display = value.trim() || "Untitled";
 
   return (
-    <button
-      type="button"
-      onClick={beginEdit}
-      className="mb-6 block w-full cursor-text text-center text-5xl font-extrabold tracking-tight text-white md:text-6xl"
+    <input
+      aria-label="Tier list title"
       title="Click to edit title"
-    >
-      {value.trim() || "Untitled"}
-    </button>
+      value={focused ? draft : display}
+      onFocus={() => {
+        skipCommit.current = false;
+        setDraft(display);
+        setFocused(true);
+      }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        if (!skipCommit.current) {
+          onChange(draft.trim() || "Untitled");
+        }
+        skipCommit.current = false;
+        setFocused(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          skipCommit.current = true;
+          setDraft(display);
+          event.currentTarget.blur();
+        }
+      }}
+      className={titleClassName}
+    />
   );
 }
 
@@ -467,7 +470,7 @@ function TierRow({
   });
 
   return (
-    <div className="group/row flex min-h-[5.75rem]">
+    <div className="group/row flex min-h-[5.75rem] items-stretch">
       <TierLabelEditor
         tier={tier}
         canDelete={canDelete}
@@ -477,7 +480,7 @@ function TierRow({
       <SortableContext items={tier.itemIds} strategy={rectSortingStrategy}>
         <div
           ref={setNodeRef}
-          className="flex min-h-[5.75rem] flex-1 flex-wrap content-start items-start gap-2.5 p-3"
+          className="flex min-h-[5.75rem] flex-1 flex-wrap content-center items-center gap-2.5 px-4 py-3"
           style={{ background: COLORS.rowBody }}
         >
           {tier.itemIds.map((itemId) => {

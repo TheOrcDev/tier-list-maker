@@ -1,4 +1,4 @@
-export const STORAGE_KEY = "tier-list-maker:v1";
+export const STORAGE_KEY = "tier-list-maker:v2";
 export const CANVAS_WIDTH = 1600;
 export const CANVAS_HEIGHT = 1000;
 
@@ -47,26 +47,25 @@ export function createId(): string {
 
 export function createDefaultState(): TierListState {
   const items: Record<string, TierItem> = {
-    next: { id: "next", label: "Next.js" },
-    typescript: { id: "typescript", label: "TypeScript" },
-    tailwind: { id: "tailwind", label: "Tailwind CSS" },
-    shadcn: { id: "shadcn", label: "shadcn/ui" },
-    zod: { id: "zod", label: "Zod" },
-    query: { id: "query", label: "TanStack Query" },
-    redux: { id: "redux", label: "Redux" },
-    jquery: { id: "jquery", label: "jQuery" },
+    opus: { id: "opus", label: "Opus 5.5" },
+    neon: { id: "neon", label: "Gemini 4 Neon" },
+    fable: { id: "fable", label: "Fable 5.2" },
+    carbon: { id: "carbon", label: "Gemini 4 Carbon" },
+    astra: { id: "astra", label: "Astra 6.2" },
+    sol: { id: "sol", label: "Sol 6.2" },
+    grok: { id: "grok", label: "Grok 4.7" },
   };
 
   return {
-    title: "Frontend Stack",
+    title: "My AI Coding Model Tier List",
     watermark: "@orcdev",
     items,
     tiers: [
-      { id: "s", label: "S", color: "#ff7f7f", itemIds: ["next", "typescript"] },
-      { id: "a", label: "A", color: "#ffbf7f", itemIds: ["tailwind", "shadcn"] },
-      { id: "b", label: "B", color: "#ffdf7f", itemIds: ["zod", "query"] },
-      { id: "c", label: "C", color: "#bfff7f", itemIds: ["redux"] },
-      { id: "d", label: "D", color: "#7fbfff", itemIds: ["jquery"] },
+      { id: "s", label: "S", color: "#ff7f7f", itemIds: ["opus"] },
+      { id: "a", label: "A", color: "#ffbf7f", itemIds: ["neon", "fable"] },
+      { id: "b", label: "B", color: "#ffdf7f", itemIds: ["carbon", "astra"] },
+      { id: "c", label: "C", color: "#bfff7f", itemIds: ["sol"] },
+      { id: "d", label: "D", color: "#7fbfff", itemIds: ["grok"] },
     ],
   };
 }

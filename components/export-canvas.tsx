@@ -112,10 +112,10 @@ export function ExportCanvas({
                   minWidth: 0,
                   display: "flex",
                   flexWrap: "wrap",
-                  alignContent: "flex-start",
-                  alignItems: "flex-start",
+                  alignContent: "center",
+                  alignItems: "center",
                   gap: 10,
-                  padding: "14px 16px",
+                  padding: "12px 16px",
                   boxSizing: "border-box",
                   overflow: "hidden",
                 }}
