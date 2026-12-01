@@ -20,7 +20,6 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  arrayMove,
   rectSortingStrategy,
   sortableKeyboardCoordinates,
   useSortable,
@@ -75,47 +74,79 @@ import {
   getContainerItemIds,
   getServerSnapshot,
   getSnapshot,
+  itemSortableId,
   moveItemToContainer,
   nextTierColor,
   nextTierLabel,
   parseContainerId,
+  parseItemSortableId,
   parseRowSortableId,
   reorderTiers,
   rowSortableId,
   setStore,
   slugify,
   subscribe,
+  type DragType,
   type Tier,
   type TierItem,
 } from "@/lib/tier-list";
 import { cn } from "@/lib/utils";
 
-type DragKind = "item" | "row";
+function readDragType(data: { type?: unknown; kind?: unknown } | undefined): DragType | null {
+  const value = data?.type ?? data?.kind;
+  if (value === "item" || value === "row" || value === "container") return value;
+  return null;
+}
 
 const collisionDetection: CollisionDetection = (args) => {
-  const kind = args.active.data.current?.kind as DragKind | undefined;
-  if (kind === "row") {
-    return closestCenter({
-      ...args,
-      droppableContainers: args.droppableContainers.filter(
-        (container) => container.data.current?.kind === "row",
-      ),
-    });
+  const type = readDragType(args.active.data.current);
+  if (type === "row") {
+    const rows = args.droppableContainers.filter(
+      (container) => readDragType(container.data.current) === "row",
+    );
+    if (rows.length === 0) return [];
+    return closestCenter({ ...args, droppableContainers: rows });
   }
-  const itemArgs = {
-    ...args,
-    droppableContainers: args.droppableContainers.filter(
-      (container) => container.data.current?.kind !== "row",
-    ),
-  };
+  const targets = args.droppableContainers.filter((container) => {
+    const dropType = readDragType(container.data.current);
+    return dropType === "item" || dropType === "container";
+  });
+  if (targets.length === 0) return [];
+  const itemArgs = { ...args, droppableContainers: targets };
   const intersections = pointerWithin(itemArgs);
   if (intersections.length > 0) return intersections;
   return closestCorners(itemArgs);
 };
 
+function resolveItemDropContainer(
+  over: { id: string | number; data: { current?: { type?: unknown; kind?: unknown; containerId?: unknown; tierId?: unknown } } },
+  state: ReturnType<typeof getSnapshot>,
+): string | null {
+  const type = readDragType(over.data.current);
+  const overId = String(over.id);
+  if (type === "container") {
+    const fromData = over.data.current?.containerId;
+    if (typeof fromData === "string") return fromData;
+    return parseContainerId(overId);
+  }
+  if (type === "item") {
+    const fromData = over.data.current?.containerId;
+    if (typeof fromData === "string") return fromData;
+    const itemId = parseItemSortableId(overId);
+    return itemId ? findItemContainer(state, itemId) : null;
+  }
+  if (type === "row") {
+    const fromData = over.data.current?.tierId;
+    if (typeof fromData === "string") return fromData;
+    return parseRowSortableId(overId);
+  }
+  return parseContainerId(overId);
+}
+
 export function TierListApp() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const [active, setActive] = useState<{ kind: DragKind; id: string } | null>(null);
+  const [active, setActive] = useState<{ type: DragType; id: string } | null>(null);
+  const [overContainerId, setOverContainerId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
 
@@ -125,112 +156,80 @@ export function TierListApp() {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const findContainer = useCallback((id: string) => {
-    const rowId = parseRowSortableId(id);
-    if (rowId) return rowId;
-    const parsed = parseContainerId(id);
-    if (parsed) return parsed;
-    return findItemContainer(getSnapshot(), id);
-  }, []);
-
   const handleDragStart = useCallback((event: DragStartEvent) => {
-    const kind = event.active.data.current?.kind as DragKind | undefined;
-    if (kind === "row" || kind === "item") {
-      setActive({ kind, id: String(event.active.id) });
+    try {
+      const type = readDragType(event.active.data.current);
+      if (type === "row" || type === "item") {
+        setActive({ type, id: String(event.active.id) });
+      }
+    } catch (error) {
+      console.error(error);
     }
   }, []);
 
-  const handleDragOver = useCallback(
-    (event: DragOverEvent) => {
-      const { active, over } = event;
-      if (!over) return;
-      const kind = active.data.current?.kind as DragKind | undefined;
-
-      if (kind === "row") {
-        const activeTierId = parseRowSortableId(String(active.id));
-        const overTierId = findContainer(String(over.id));
-        if (!activeTierId || !overTierId || overTierId === UNRANKED_ID) return;
-        if (activeTierId === overTierId) return;
-        setStore((prev) => reorderTiers(prev, activeTierId, overTierId));
-        return;
-      }
-
-      if (kind !== "item") return;
-      const activeItemId = String(active.id);
-      const overId = String(over.id);
-      const activeContainer = findContainer(activeItemId);
-      const overContainer = findContainer(overId);
-      if (!activeContainer || !overContainer || activeContainer === overContainer) {
-        return;
-      }
-
-      const overItems = getContainerItemIds(getSnapshot(), overContainer);
-      const overIndex = overItems.indexOf(overId);
-      const newIndex = overIndex >= 0 ? overIndex : overItems.length;
-      setStore((prev) =>
-        moveItemToContainer(prev, activeItemId, overContainer, newIndex),
-      );
-    },
-    [findContainer],
-  );
-
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
+  const handleDragOver = useCallback((event: DragOverEvent) => {
+    try {
       const { active: dragged, over } = event;
-      const kind = dragged.data.current?.kind as DragKind | undefined;
-      setActive(null);
-      if (!over || !kind) return;
+      const type = readDragType(dragged.data.current);
+      if (!over || !type) {
+        setOverContainerId(null);
+        return;
+      }
+      if (type === "item") {
+        setOverContainerId(resolveItemDropContainer(over, getSnapshot()));
+        return;
+      }
+      if (type === "row") {
+        const overType = readDragType(over.data.current);
+        setOverContainerId(
+          overType === "row" ? parseRowSortableId(String(over.id)) : null,
+        );
+      }
+    } catch (error) {
+      console.error(error);
+      setOverContainerId(null);
+    }
+  }, []);
 
-      if (kind === "row") {
+  const handleDragEnd = useCallback((event: DragEndEvent) => {
+    const { active: dragged, over } = event;
+    const type = readDragType(dragged.data.current);
+    setActive(null);
+    setOverContainerId(null);
+    if (!over || !type) return;
+
+    try {
+      if (type === "row") {
+        if (readDragType(over.data.current) !== "row") return;
         const activeTierId = parseRowSortableId(String(dragged.id));
-        const overTierId = findContainer(String(over.id));
+        const overTierId = parseRowSortableId(String(over.id));
         if (!activeTierId || !overTierId || overTierId === UNRANKED_ID) return;
         setStore((prev) => reorderTiers(prev, activeTierId, overTierId));
         return;
       }
 
-      const activeItemId = String(dragged.id);
-      const overId = String(over.id);
-      const activeContainer = findContainer(activeItemId);
-      const overContainer = findContainer(overId);
-      if (!activeContainer || !overContainer) return;
+      if (type !== "item") return;
+      const itemId = parseItemSortableId(String(dragged.id));
+      const dest = resolveItemDropContainer(over, getSnapshot());
+      if (!itemId || !dest) return;
 
-      if (activeContainer !== overContainer) {
-        const overItems = getContainerItemIds(getSnapshot(), overContainer);
-        const overIndex = overItems.indexOf(overId);
-        const newIndex = overIndex >= 0 ? overIndex : overItems.length;
-        setStore((prev) =>
-          moveItemToContainer(prev, activeItemId, overContainer, newIndex),
-        );
-        return;
+      const destIds = getContainerItemIds(getSnapshot(), dest);
+      const overType = readDragType(over.data.current);
+      let destIndex = destIds.length;
+      if (overType === "item") {
+        const overItemId = parseItemSortableId(String(over.id));
+        const index = overItemId ? destIds.indexOf(overItemId) : -1;
+        if (index >= 0) destIndex = index;
       }
-
-      if (activeItemId === overId) return;
-
-      setStore((prev) => {
-        const ids = getContainerItemIds(prev, activeContainer);
-        const oldIndex = ids.indexOf(activeItemId);
-        const newIndex = parseContainerId(overId)
-          ? ids.length - 1
-          : ids.indexOf(overId);
-        if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return prev;
-        const reordered = arrayMove(ids, oldIndex, newIndex);
-        if (activeContainer === UNRANKED_ID) {
-          return { ...prev, unrankedIds: reordered };
-        }
-        return {
-          ...prev,
-          tiers: prev.tiers.map((tier) =>
-            tier.id === activeContainer ? { ...tier, itemIds: reordered } : tier,
-          ),
-        };
-      });
-    },
-    [findContainer],
-  );
+      setStore((prev) => moveItemToContainer(prev, itemId, dest, destIndex));
+    } catch (error) {
+      console.error(error);
+    }
+  }, []);
 
   const handleDragCancel = useCallback(() => {
     setActive(null);
+    setOverContainerId(null);
   }, []);
 
   const updateTitle = (title: string) => {
@@ -262,13 +261,17 @@ export function TierListApp() {
   const renameItem = (itemId: string, label: string) => {
     const trimmed = label.trim();
     if (!trimmed) return;
-    setStore((prev) => ({
-      ...prev,
-      items: {
-        ...prev.items,
-        [itemId]: { ...prev.items[itemId], label: trimmed },
-      },
-    }));
+    setStore((prev) => {
+      const current = prev.items[itemId];
+      if (!current) return prev;
+      return {
+        ...prev,
+        items: {
+          ...prev.items,
+          [itemId]: { ...current, label: trimmed },
+        },
+      };
+    });
   };
 
   const deleteItem = (itemId: string) => {
@@ -278,7 +281,7 @@ export function TierListApp() {
       return {
         ...prev,
         items,
-        unrankedIds: prev.unrankedIds.filter((id) => id !== itemId),
+        unrankedIds: (prev.unrankedIds ?? []).filter((id) => id !== itemId),
         tiers: prev.tiers.map((tier) => ({
           ...tier,
           itemIds: tier.itemIds.filter((id) => id !== itemId),
@@ -329,7 +332,7 @@ export function TierListApp() {
       if (!tier) return prev;
       return {
         ...prev,
-        unrankedIds: [...prev.unrankedIds, ...tier.itemIds],
+        unrankedIds: [...(prev.unrankedIds ?? []), ...(tier.itemIds ?? [])],
         tiers: prev.tiers.filter((entry) => entry.id !== tierId),
       };
     });
@@ -372,9 +375,10 @@ export function TierListApp() {
     }
   };
 
-  const activeItem = active?.kind === "item" ? state.items[active.id] : undefined;
+  const activeItemId = active?.type === "item" ? parseItemSortableId(active.id) : null;
+  const activeItem = activeItemId ? state.items[activeItemId] : undefined;
   const activeTier =
-    active?.kind === "row"
+    active?.type === "row"
       ? state.tiers.find((tier) => rowSortableId(tier.id) === active.id)
       : undefined;
 
@@ -434,6 +438,8 @@ export function TierListApp() {
                   items={state.items}
                   tiers={state.tiers}
                   canDelete={state.tiers.length > 1}
+                  dragType={active?.type ?? null}
+                  isDropTarget={overContainerId === tier.id}
                   onAddItem={addItem}
                   onRenameItem={renameItem}
                   onDeleteItem={deleteItem}
@@ -450,9 +456,11 @@ export function TierListApp() {
             </div>
           </SortableContext>
           <UnrankedPool
-            itemIds={state.unrankedIds}
+            itemIds={state.unrankedIds ?? []}
             items={state.items}
             tiers={state.tiers}
+            dragType={active?.type ?? null}
+            isDropTarget={overContainerId === UNRANKED_ID}
             onAddItem={addItem}
             onRenameItem={renameItem}
             onDeleteItem={deleteItem}
@@ -526,6 +534,8 @@ function TierRow({
   items,
   tiers,
   canDelete,
+  dragType,
+  isDropTarget,
   onAddItem,
   onRenameItem,
   onDeleteItem,
@@ -537,6 +547,8 @@ function TierRow({
   items: Record<string, TierItem>;
   tiers: Tier[];
   canDelete: boolean;
+  dragType: DragType | null;
+  isDropTarget: boolean;
   onAddItem: (tierId: string, label: string) => void;
   onRenameItem: (itemId: string, label: string) => void;
   onDeleteItem: (itemId: string) => void;
@@ -546,7 +558,7 @@ function TierRow({
 }) {
   const { setNodeRef: setDropRef } = useDroppable({
     id: containerId(tier.id),
-    data: { kind: "container", containerId: tier.id },
+    data: { type: "container", containerId: tier.id },
   });
   const {
     attributes,
@@ -557,7 +569,8 @@ function TierRow({
     isDragging,
   } = useSortable({
     id: rowSortableId(tier.id),
-    data: { kind: "row", tierId: tier.id },
+    data: { type: "row", tierId: tier.id },
+    disabled: dragType === "item",
   });
 
   return (
@@ -590,14 +603,20 @@ function TierRow({
         onUpdateTier={onUpdateTier}
         onDeleteTier={onDeleteTier}
       />
-      <SortableContext items={tier.itemIds} strategy={rectSortingStrategy}>
+      <SortableContext
+        items={(tier.itemIds ?? []).map((id) => itemSortableId(id))}
+        strategy={rectSortingStrategy}
+      >
         <div
           ref={setDropRef}
           data-tier-drop={tier.id}
-          className="flex min-h-[5.75rem] min-w-0 flex-1 flex-wrap content-center items-center gap-2.5 px-4 py-3"
+          className={cn(
+            "flex min-h-[5.75rem] min-w-0 flex-1 flex-wrap content-center items-center gap-2.5 px-4 py-3",
+            isDropTarget && dragType === "item" && "ring-2 ring-white/25 ring-inset",
+          )}
           style={{ background: COLORS.rowBody }}
         >
-          {tier.itemIds.map((itemId) => {
+          {(tier.itemIds ?? []).map((itemId) => {
             const item = items[itemId];
             if (!item) return null;
             return (
@@ -606,6 +625,7 @@ function TierRow({
                 item={item}
                 tiers={tiers}
                 currentTierId={tier.id}
+                dragType={dragType}
                 onRename={onRenameItem}
                 onDelete={onDeleteItem}
                 onMove={onMoveItem}
@@ -734,6 +754,8 @@ function UnrankedPool({
   itemIds,
   items,
   tiers,
+  dragType,
+  isDropTarget,
   onAddItem,
   onRenameItem,
   onDeleteItem,
@@ -742,6 +764,8 @@ function UnrankedPool({
   itemIds: string[];
   items: Record<string, TierItem>;
   tiers: Tier[];
+  dragType: DragType | null;
+  isDropTarget: boolean;
   onAddItem: (container: string, label: string) => void;
   onRenameItem: (itemId: string, label: string) => void;
   onDeleteItem: (itemId: string) => void;
@@ -749,17 +773,23 @@ function UnrankedPool({
 }) {
   const { setNodeRef } = useDroppable({
     id: containerId(UNRANKED_ID),
-    data: { kind: "container", containerId: UNRANKED_ID },
+    data: { type: "container", containerId: UNRANKED_ID },
   });
 
   return (
     <section className="group/row mt-12">
       <h2 className="mb-2 text-sm font-medium text-[#8a8a96]">Unranked</h2>
-      <SortableContext items={itemIds} strategy={rectSortingStrategy}>
+      <SortableContext
+        items={itemIds.map((id) => itemSortableId(id))}
+        strategy={rectSortingStrategy}
+      >
         <div
           ref={setNodeRef}
           data-unranked-pool=""
-          className="flex min-h-[5.75rem] min-w-0 flex-wrap content-center items-center gap-2.5 rounded-md px-4 py-3"
+          className={cn(
+            "flex min-h-[5.75rem] min-w-0 flex-wrap content-center items-center gap-2.5 rounded-md px-4 py-3",
+            isDropTarget && dragType === "item" && "ring-2 ring-white/25 ring-inset",
+          )}
           style={{ background: COLORS.rowBody }}
         >
           {itemIds.map((itemId) => {
@@ -771,6 +801,7 @@ function UnrankedPool({
                 item={item}
                 tiers={tiers}
                 currentTierId={UNRANKED_ID}
+                dragType={dragType}
                 onRename={onRenameItem}
                 onDelete={onDeleteItem}
                 onMove={onMoveItem}
@@ -805,6 +836,7 @@ function SortableItem({
   item,
   tiers,
   currentTierId,
+  dragType,
   onRename,
   onDelete,
   onMove,
@@ -812,6 +844,7 @@ function SortableItem({
   item: TierItem;
   tiers: Tier[];
   currentTierId: string;
+  dragType: DragType | null;
   onRename: (itemId: string, label: string) => void;
   onDelete: (itemId: string) => void;
   onMove: (itemId: string, container: string) => void;
@@ -819,9 +852,9 @@ function SortableItem({
   const [editing, setEditing] = useState(false);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({
-      id: item.id,
-      data: { kind: "item", containerId: currentTierId },
-      disabled: editing,
+      id: itemSortableId(item.id),
+      data: { type: "item", containerId: currentTierId },
+      disabled: editing || dragType === "row",
     });
 
   return (

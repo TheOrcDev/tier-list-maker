@@ -1,4 +1,5 @@
-export const STORAGE_KEY = "tier-list-maker:v2";
+export const STORAGE_KEY = "tier-list-maker:v3";
+export const LEGACY_STORAGE_KEYS = ["tier-list-maker:v2"] as const;
 export const CANVAS_WIDTH = 1600;
 export const CANVAS_HEIGHT = 1000;
 
@@ -44,12 +45,29 @@ export type TierListState = {
 
 export const UNRANKED_ID = "unranked";
 
+export type DragType = "item" | "row" | "container";
+
+export function itemSortableId(itemId: string): string {
+  return `item:${itemId}`;
+}
+
+export function parseItemSortableId(id: string): string | null {
+  return id.startsWith("item:") ? id.slice("item:".length) : null;
+}
+
 export function rowSortableId(tierId: string): string {
   return `row:${tierId}`;
 }
 
 export function parseRowSortableId(id: string): string | null {
-  return id.startsWith("row:") ? id.slice(4) : null;
+  return id.startsWith("row:") ? id.slice("row:".length) : null;
+}
+
+export function dragTypeFromId(id: string): DragType | null {
+  if (parseItemSortableId(id)) return "item";
+  if (parseRowSortableId(id)) return "row";
+  if (parseContainerId(id)) return "container";
+  return null;
 }
 
 export function createId(): string {
@@ -82,67 +100,125 @@ export function createDefaultState(): TierListState {
   };
 }
 
-export function isTierListState(value: unknown): value is TierListState {
-  if (!value || typeof value !== "object") return false;
+function isItemRecord(value: unknown): value is TierItem {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    typeof (value as TierItem).id === "string" &&
+    typeof (value as TierItem).label === "string"
+  );
+}
+
+export function sanitizeState(value: unknown): TierListState | null {
+  if (!value || typeof value !== "object") return null;
   const data = value as Partial<TierListState>;
   if (typeof data.title !== "string" || typeof data.watermark !== "string") {
-    return false;
+    return null;
   }
-  if (!data.items || typeof data.items !== "object") return false;
-  if (!Array.isArray(data.tiers) || data.tiers.length === 0) return false;
+  if (!data.items || typeof data.items !== "object" || Array.isArray(data.items)) {
+    return null;
+  }
+  if (!Array.isArray(data.tiers) || data.tiers.length === 0) return null;
 
-  for (const item of Object.values(data.items)) {
-    if (!item || typeof item.id !== "string" || typeof item.label !== "string") {
-      return false;
+  const items: Record<string, TierItem> = {};
+  for (const entry of Object.values(data.items)) {
+    if (!isItemRecord(entry) || items[entry.id]) continue;
+    items[entry.id] = { id: entry.id, label: entry.label };
+  }
+
+  const placed = new Set<string>();
+  const takeIds = (ids: unknown): string[] => {
+    if (!Array.isArray(ids)) return [];
+    const next: string[] = [];
+    for (const id of ids) {
+      if (typeof id !== "string" || !items[id] || placed.has(id)) continue;
+      placed.add(id);
+      next.push(id);
     }
-  }
+    return next;
+  };
 
+  const tiers: Tier[] = [];
+  const usedTierIds = new Set<string>();
   for (const tier of data.tiers) {
     if (
       !tier ||
       typeof tier.id !== "string" ||
       typeof tier.label !== "string" ||
       typeof tier.color !== "string" ||
-      !Array.isArray(tier.itemIds) ||
-      !tier.itemIds.every((id) => typeof id === "string")
+      usedTierIds.has(tier.id) ||
+      tier.id === UNRANKED_ID
     ) {
-      return false;
+      continue;
     }
+    usedTierIds.add(tier.id);
+    tiers.push({
+      id: tier.id,
+      label: tier.label,
+      color: tier.color,
+      itemIds: takeIds(tier.itemIds),
+    });
+  }
+  if (tiers.length === 0) return null;
+
+  const unrankedIds = takeIds(data.unrankedIds);
+  for (const id of Object.keys(items)) {
+    if (!placed.has(id)) unrankedIds.push(id);
   }
 
-  if (data.unrankedIds !== undefined) {
-    if (
-      !Array.isArray(data.unrankedIds) ||
-      !data.unrankedIds.every((id) => typeof id === "string")
-    ) {
-      return false;
-    }
-  }
+  return {
+    title: data.title,
+    watermark: data.watermark,
+    items,
+    tiers,
+    unrankedIds,
+  };
+}
 
-  return true;
+export function isTierListState(value: unknown): value is TierListState {
+  return sanitizeState(value) !== null;
 }
 
 export function normalizeState(state: TierListState): TierListState {
-  return {
-    ...state,
-    unrankedIds: Array.isArray(state.unrankedIds) ? state.unrankedIds : [],
-  };
+  return sanitizeState(state) ?? createDefaultState();
+}
+
+function readStoredState(): TierListState | null {
+  const keys = [STORAGE_KEY, ...LEGACY_STORAGE_KEYS];
+  for (const key of keys) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const sanitized = sanitizeState(parsed);
+      if (sanitized) return sanitized;
+    } catch {
+      // Try the next key or fall back to the seeded list.
+    }
+  }
+  return null;
 }
 
 export function loadState(): TierListState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
-    const parsed: unknown = JSON.parse(raw);
-    if (isTierListState(parsed)) return normalizeState(parsed);
+    const loaded = readStoredState();
+    if (!loaded) return createDefaultState();
+    saveState(loaded);
+    return loaded;
   } catch {
-    // Ignore malformed storage and fall back to the seeded list.
+    return createDefaultState();
   }
-  return createDefaultState();
 }
 
 export function saveState(state: TierListState): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Quota or private-mode failures should not crash the editor.
+  }
 }
 
 export function slugify(value: string): string {
@@ -176,13 +252,39 @@ export function parseContainerId(id: string): string | null {
 }
 
 export function getContainerItemIds(state: TierListState, id: string): string[] {
-  if (id === UNRANKED_ID) return state.unrankedIds;
-  return state.tiers.find((tier) => tier.id === id)?.itemIds ?? [];
+  if (!state) return [];
+  if (id === UNRANKED_ID) return state.unrankedIds ?? [];
+  return state.tiers?.find((tier) => tier.id === id)?.itemIds ?? [];
 }
 
 export function findItemContainer(state: TierListState, itemId: string): string | null {
-  if (state.unrankedIds.includes(itemId)) return UNRANKED_ID;
-  return state.tiers.find((tier) => tier.itemIds.includes(itemId))?.id ?? null;
+  if (!state || !itemId) return null;
+  if ((state.unrankedIds ?? []).includes(itemId)) return UNRANKED_ID;
+  return state.tiers?.find((tier) => (tier.itemIds ?? []).includes(itemId))?.id ?? null;
+}
+
+function setContainerItems(
+  state: TierListState,
+  containerIdValue: string,
+  itemIds: string[],
+): TierListState {
+  if (containerIdValue === UNRANKED_ID) {
+    return { ...state, unrankedIds: itemIds };
+  }
+  return {
+    ...state,
+    tiers: (state.tiers ?? []).map((tier) =>
+      tier.id === containerIdValue ? { ...tier, itemIds } : tier,
+    ),
+  };
+}
+
+function moveArrayItem<T>(ids: T[], from: number, to: number): T[] {
+  const next = ids.slice();
+  const [removed] = next.splice(from, 1);
+  if (removed === undefined) return ids;
+  next.splice(to, 0, removed);
+  return next;
 }
 
 export function moveItemToContainer(
@@ -191,11 +293,27 @@ export function moveItemToContainer(
   destContainer: string,
   destIndex: number,
 ): TierListState {
-  const tiersWithout = state.tiers.map((tier) => ({
+  if (!state || !itemId || !destContainer) return state;
+  const destExists =
+    destContainer === UNRANKED_ID ||
+    (state.tiers ?? []).some((tier) => tier.id === destContainer);
+  if (!destExists) return state;
+
+  const current = findItemContainer(state, itemId);
+  if (current === destContainer) {
+    const ids = getContainerItemIds(state, destContainer);
+    const oldIndex = ids.indexOf(itemId);
+    if (oldIndex < 0) return state;
+    const clamped = Math.max(0, Math.min(destIndex, ids.length - 1));
+    if (oldIndex === clamped) return state;
+    return setContainerItems(state, destContainer, moveArrayItem(ids, oldIndex, clamped));
+  }
+
+  const tiersWithout = (state.tiers ?? []).map((tier) => ({
     ...tier,
-    itemIds: tier.itemIds.filter((id) => id !== itemId),
+    itemIds: (tier.itemIds ?? []).filter((id) => id !== itemId),
   }));
-  const unrankedWithout = state.unrankedIds.filter((id) => id !== itemId);
+  const unrankedWithout = (state.unrankedIds ?? []).filter((id) => id !== itemId);
 
   if (destContainer === UNRANKED_ID) {
     const next = [...unrankedWithout];
@@ -208,7 +326,7 @@ export function moveItemToContainer(
     unrankedIds: unrankedWithout,
     tiers: tiersWithout.map((tier) => {
       if (tier.id !== destContainer) return tier;
-      const next = [...tier.itemIds];
+      const next = [...(tier.itemIds ?? [])];
       next.splice(Math.max(0, Math.min(destIndex, next.length)), 0, itemId);
       return { ...tier, itemIds: next };
     }),
@@ -220,13 +338,13 @@ export function reorderTiers(
   activeTierId: string,
   overTierId: string,
 ): TierListState {
-  const oldIndex = state.tiers.findIndex((tier) => tier.id === activeTierId);
-  const newIndex = state.tiers.findIndex((tier) => tier.id === overTierId);
+  if (!state || !activeTierId || !overTierId || activeTierId === overTierId) {
+    return state;
+  }
+  const oldIndex = (state.tiers ?? []).findIndex((tier) => tier.id === activeTierId);
+  const newIndex = (state.tiers ?? []).findIndex((tier) => tier.id === overTierId);
   if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return state;
-  const tiers = [...state.tiers];
-  const [removed] = tiers.splice(oldIndex, 1);
-  tiers.splice(newIndex, 0, removed);
-  return { ...state, tiers };
+  return { ...state, tiers: moveArrayItem(state.tiers, oldIndex, newIndex) };
 }
 
 export const EDITOR_LABEL_WIDTH_PX = 92;
@@ -302,9 +420,24 @@ export function setStore(
   updater: TierListState | ((prev: TierListState) => TierListState),
 ): void {
   const previous = clientSnapshot;
-  const next = typeof updater === "function" ? updater(previous) : updater;
-  if (next === previous) return;
+  const raw = typeof updater === "function" ? updater(previous) : updater;
+  if (raw === previous) return;
+  const next = sanitizeState(raw);
+  if (!next) return;
   clientSnapshot = next;
   saveState(next);
+  for (const listener of listeners) listener();
+}
+
+export function resetStore(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage failures while recovering.
+  }
+  clientSnapshot = createDefaultState();
   for (const listener of listeners) listener();
 }
